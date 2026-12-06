@@ -102,7 +102,7 @@ h2{font-size:16px;margin:0 0 10px}
 .shotlist div{display:flex;gap:8px;font-variant-numeric:tabular-nums}
 .shotlist span:first-child{width:2.2em;color:var(--muted)}
 .overlay{position:absolute;z-index:500;top:calc(64px + env(safe-area-inset-top))}
-.gps{right:max(10px,env(safe-area-inset-right));background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12px;color:var(--muted)}
+.gps{right:max(10px,env(safe-area-inset-right));font-family:inherit;background:var(--surface);border:1px solid var(--line);border-radius:999px;padding:4px 10px;font-size:12px;color:var(--muted)}
 .searchbtn{left:max(10px,env(safe-area-inset-left));background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:13px;font-weight:600}
 .searchbar{left:max(10px,env(safe-area-inset-left));right:max(10px,env(safe-area-inset-right));z-index:600;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:8px;display:flex;flex-wrap:wrap;gap:6px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
 .searchbar input{flex:1;min-width:0;padding:8px}
@@ -160,8 +160,8 @@ th:first-child,td:first-child{text-align:left}
         <h2>新しいラウンド</h2>
         <div class="wrap" style="gap:10px">
           <div class="field combo">
-            <label class="lbl" for="nrCourse">ゴルフ場（名前の一部を入力すると候補が出ます）</label>
-            <input id="nrCourse" placeholder="例：霞ヶ関、太平洋、大利根" autocomplete="off" enterkeyhint="search">
+            <label class="lbl" for="nrCourse">ゴルフ場（名前か市町村名の一部／ゴルフ場にいるなら「📍 近く」）</label>
+            <div class="row" style="flex-wrap:nowrap"><input id="nrCourse" placeholder="例：霞ヶ関、太平洋、川越" autocomplete="off" enterkeyhint="search"><button type="button" class="btn small" id="nrNear" style="white-space:nowrap">📍 近く</button></div>
             <div class="sug" id="nrSug" hidden></div>
           </div>
           <div class="courseinfo" id="nrInfo" hidden></div>
@@ -219,7 +219,7 @@ th:first-child,td:first-child{text-align:left}
     <button class="btn" id="tileBtn" title="航空写真の切替">地理院</button>
   </div>
   <div id="map"></div>
-  <div class="overlay gps" id="gpsBadge">GPS 取得中…</div>
+  <button class="overlay gps" id="gpsBadge">📍 GPS 取得中…</button>
   <button class="overlay searchbtn" id="searchOpen" aria-label="場所を探す">🔍 場所</button>
   <form class="overlay searchbar" id="searchBar" hidden>
     <input id="searchQ" type="search" placeholder="住所（例：川越市笠幡）か 緯度,経度" enterkeyhint="search" autocomplete="off">
@@ -297,23 +297,35 @@ async function overpass(q, signal){
   }
   throw last;
 }
-// 表記ゆれ（ヶ/ケ/が、カントリー/カンツリー 等）を吸収する正規表現
-function nameRegex(q){
-  let s=q.trim().replace(/[.*+?^${}()|[\]\\"]/g,'').replace(/\s+/g,'.*');
-  s=s.replace(/カ?ン[トツ]リー?/g,'カン[トツ]リー?').replace(/(倶楽部|クラブ)/g,'(倶楽部|クラブ)').replace(/[ヶケがガヵカ]/g,'[ヶケがガヵカ]');
-  return s;
+// ゴルフ場一覧（courses.json：OpenStreetMapから毎月作成）をスマホ内で検索
+let COURSES=null, coursesLoading=null;
+function normJa(x){
+  let t=String(x||'').normalize('NFKC').toLowerCase();
+  t=t.replace(/[ヶヵケ]/g,'け').replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));
+  t=t.replace(/c\.?c\.?/g,'かんとりーくらぶ').replace(/g\.?c\.?/g,'ごるふくらぶ');
+  t=t.replace(/倶楽部/g,'くらぶ').replace(/かんつりー/g,'かんとりー').replace(/[ー\-・\s　'’.]/g,'');
+  return t;
 }
-async function searchCourses(q, signal){
-  const re=nameRegex(q);
-  const els=await overpass(`[out:json][timeout:20];(way["leisure"="golf_course"]["name"~"${re}",i](20,122,46,154);relation["leisure"="golf_course"]["name"~"${re}",i](20,122,46,154););out tags bb 30;`, signal);
-  const seen=new Set(), out=[];
-  for(const e of els){
-    const t=e.tags||{}; const name=t.name; if(!name||seen.has(name)) continue; seen.add(name);
-    const b=e.bounds ? [e.bounds.minlat,e.bounds.minlon,e.bounds.maxlat,e.bounds.maxlon] : [e.lat-0.004,e.lon-0.005,e.lat+0.004,e.lon+0.005];
-    const area=[t['addr:province'],t['addr:city']].filter(Boolean).join(' ');
-    out.push({name, bounds:b, center:[(b[0]+b[2])/2,(b[1]+b[3])/2], area, osm:e.type+'/'+e.id});
-  }
-  return out;
+function loadCourses(){
+  if(COURSES) return Promise.resolve(COURSES);
+  return coursesLoading ||= fetch('courses.json',{cache:'no-cache'}).then(r=>{ if(!r.ok) throw new Error('none'); return r.json(); })
+    .then(list=>{ COURSES=list.map(c=>({name:c.n, area:c.p||'', center:c.c, bounds:c.b, holeCount:c.h||0, key:normJa(c.n+' '+(c.a||'')), akey:normJa(c.p||'')})); return COURSES; })
+    .catch(e=>{ coursesLoading=null; throw e; });
+}
+function searchLocal(q){
+  const toks=q.split(/[\s　]+/).map(normJa).filter(Boolean); if(!toks.length) return [];
+  const hits=COURSES.filter(c=>toks.every(t=>c.key.includes(t)||c.akey.includes(t)));
+  const t0=toks[0];
+  hits.sort((a,b)=>(b.key.startsWith(t0)-a.key.startsWith(t0)) || ((b.holeCount>0)-(a.holeCount>0)) || a.name.length-b.name.length);
+  return hits.slice(0,30);
+}
+async function nearbyCourses(pos){
+  try{ await loadCourses(); }catch(e){}
+  if(COURSES) return COURSES.map(c=>({...c, d:yd(pos,c.center)})).sort((a,b)=>a.d-b.d).slice(0,15);
+  // 一覧がないときは周辺20kmだけ地図データに問い合わせ
+  const els=await overpass(`[out:json][timeout:15];(way["leisure"="golf_course"](around:20000,${pos[0]},${pos[1]});relation["leisure"="golf_course"](around:20000,${pos[0]},${pos[1]}););out tags bb;`);
+  return els.filter(e=>e.bounds&&e.tags&&(e.tags.name||e.tags['name:ja'])).map(e=>{ const b=[e.bounds.minlat,e.bounds.minlon,e.bounds.maxlat,e.bounds.maxlon]; const c=[(b[0]+b[2])/2,(b[1]+b[3])/2];
+    return {name:e.tags['name:ja']||e.tags.name, area:'', center:c, bounds:b, d:yd(pos,c)}; }).sort((a,b)=>a.d-b.d).slice(0,15);
 }
 async function fetchHoles(bounds){
   const p=0.003, b=[bounds[0]-p,bounds[1]-p,bounds[2]+p,bounds[3]+p];
@@ -418,24 +430,30 @@ function knownCourses(){ // 過去のラウンドで使ったゴルフ場
 function showSug(items, note){
   const el=$('#nrSug');
   if(!items.length && !note){ el.hidden=true; return; }
-  el.innerHTML=items.map((c,i)=>`<button type="button" data-i="${i}">${esc(c.name)}<small>${c.recent?'前回使ったゴルフ場':esc(c.area||'')}</small></button>`).join('')+(note?`<div class="note">${esc(note)}</div>`:'');
+  el.innerHTML=items.map((c,i)=>`<button type="button" data-i="${i}">${esc(c.name)}<small>${c.recent?'前回使ったゴルフ場':esc(c.area||'')}${c.holeCount?'　⛳ホールデータあり':''}</small></button>`).join('')+(note?`<div class="note">${esc(note)}</div>`:'');
   el._items=items; el.hidden=false;
 }
 $('#nrCourse').addEventListener('focus',()=>{ if(!$('#nrCourse').value.trim()){ const k=knownCourses(); if(k.length) showSug(k); } });
-$('#nrCourse').addEventListener('input',()=>{
+$('#nrCourse').addEventListener('input',async()=>{
   selCourse=null; setInfo(null);
-  const q=$('#nrCourse').value.trim(); clearTimeout(sugTimer); if(sugAbort) sugAbort.abort();
-  const local=knownCourses().filter(c=>c.name.includes(q));
-  if(q.length<2){ showSug(local, q?'2文字以上で検索します':''); return; }
-  showSug(local,'検索中…');
-  sugTimer=setTimeout(async()=>{
-    sugAbort=new AbortController();
-    try{
-      const res=await searchCourses(q, sugAbort.signal);
-      const all=[...local, ...res.filter(r=>!local.some(l=>l.name===r.name))];
-      showSug(all, all.length?'':'見つかりませんでした。別の言い方（一部だけ・ひらがな/カタカナ）で試してください。');
-    }catch(e){ if(e.name!=='AbortError') showSug(local,'検索できませんでした。電波を確認してください。名前だけ入れて開始することもできます。'); }
-  },600);
+  const q=$('#nrCourse').value.trim();
+  const local=knownCourses().filter(c=>normJa(c.name).includes(normJa(q)));
+  if(!q){ showSug(local); return; }
+  try{ await loadCourses(); }
+  catch(e){ showSug(local,'ゴルフ場の一覧を準備中です。「📍 近く」で近くのゴルフ場を探すか、名前だけ入れて開始できます。'); return; }
+  if(q!==$('#nrCourse').value.trim()) return;
+  const res=searchLocal(q);
+  const all=[...local, ...res.filter(r=>!local.some(l=>l.name===r.name))];
+  showSug(all, all.length?'':'見つかりませんでした。名前の一部（例：「霞ヶ関」）や市町村名で試してください。名前だけ入れて開始することもできます。');
+});
+$('#nrNear').addEventListener('click',async()=>{
+  showSug([],'現在地を取得中…');
+  try{
+    const pos=await getPosOnce();
+    showSug([],'近くのゴルフ場を探しています…');
+    const list=await nearbyCourses(pos);
+    showSug(list.map(c=>({...c, area:(c.d!=null?(c.d/Y/1000).toFixed(1)+'km':'')+(c.area?'　'+c.area:'')})), list.length?'':'近くにゴルフ場が見つかりませんでした。');
+  }catch(e){ showSug([], e&&e.gps ? gpsErrorText(e.code) : '検索できませんでした。電波を確認してください。'); }
 });
 document.addEventListener('click',e=>{ if(!e.target.closest('.combo')) $('#nrSug').hidden=true; });
 $('#nrSug').addEventListener('click',async e=>{
@@ -461,6 +479,7 @@ $('#nrStart').addEventListener('click',()=>{
   const ref= selCourse ? {center:selCourse.center,bounds:selCourse.bounds,holes:selCourse.holes||[]} : null;
   const r=newRound(course, $('#nrDate').value, nrPars.slice(), ref);
   S.rounds.unshift(r); save();
+  getPosOnce().catch(()=>{});
   $('#nrCourse').value=''; selCourse=null; setInfo(null); nrPars=Array(18).fill(4); renderParsGrid();
   openRound(r.id, 1);
 });
@@ -592,19 +611,47 @@ $('#tileBtn').addEventListener('click',()=>{
 function icon(cls, txt, size=24){ return L.divIcon({className:'',html:`<div class="mk ${cls}" style="width:${size}px;height:${size}px">${txt??''}</div>`,iconSize:[size,size],iconAnchor:[size/2,size/2]}); }
 const flagIcon = L.divIcon({className:'',html:'<div class="flag">⛳</div>',iconSize:[26,26],iconAnchor:[6,24]});
 
+let gpsErr=null;
+function gpsErrorText(code){
+  if(code===1){
+    const ios=/iPhone|iPad|iPod/.test(navigator.userAgent);
+    return ios ? '位置情報が許可されていません。iPhoneの「設定」→「プライバシーとセキュリティ」→「位置情報サービス」をオンにし、その中の「Safariのサイト」を「使用中のみ許可」・「正確な位置情報」をオンにしてください。そのあとアプリを開き直して、もう一度「📍」を押してください。'
+               : '位置情報が許可されていません。ブラウザのアドレスバー左のアイコン →「権限」または「サイトの設定」で位置情報を「許可」にし、スマホ本体の位置情報もオンにしてから、もう一度「📍」を押してください。';
+  }
+  if(code===3) return 'GPSの取得に時間がかかっています。空が見える場所で少し待つか、もう一度「📍」を押してください。';
+  return 'GPSを取得できませんでした。スマホの位置情報がオンか確認して、もう一度「📍」を押してください。';
+}
+function onPos(p){
+  const first=!myPos; myPos=[p.coords.latitude,p.coords.longitude]; gpsErr=null;
+  $('#gpsBadge').textContent=`📍 GPS ±${Math.round(p.coords.accuracy*Y)}y`;
+  if(map){ if(!meMarker) meMarker=L.marker(myPos,{icon:icon('me','',16),interactive:false,zIndexOffset:-100}).addTo(map); else meMarker.setLatLng(myPos); }
+  if(first && cur && !hasPoints(curHole()) && !curRound().ref) map.setView(myPos,17);
+  if(cur && !pend) renderPanel();
+}
+function onPosErr(err){
+  gpsErr=err.code;
+  $('#gpsBadge').textContent= err.code===1?'📍 GPS 許可なし（タップで説明）':err.code===3?'📍 GPS 取得中…（タップで再試行）':'📍 GPS 取得できず（タップで再試行）';
+  if(err.code===1 && cur && !pend) renderPanel();
+}
+// ボタン操作から呼ぶ1回取得（許可ダイアログを確実に出すため）
+function getPosOnce(){
+  return new Promise((res,rej)=>{
+    if(!navigator.geolocation) return rej({gps:true,code:2});
+    navigator.geolocation.getCurrentPosition(p=>{ onPos(p); res(myPos); }, err=>{ onPosErr(err); rej({gps:true,code:err.code}); }, {enableHighAccuracy:true,timeout:15000,maximumAge:10000});
+  });
+}
 function startGps(){
   if(!navigator.geolocation){ $('#gpsBadge').textContent='GPS 非対応'; return; }
   if(watchId!=null) return;
-  watchId=navigator.geolocation.watchPosition(p=>{
-    const first=!myPos; myPos=[p.coords.latitude,p.coords.longitude];
-    $('#gpsBadge').textContent=`GPS ±${Math.round(p.coords.accuracy*Y)}y`;
-    if(!meMarker) meMarker=L.marker(myPos,{icon:icon('me','',16),interactive:false,zIndexOffset:-100}).addTo(map); else meMarker.setLatLng(myPos);
-    if(first && cur && !hasPoints(curHole()) && !curRound().ref) map.setView(myPos,17);
-    if(cur && !pend) renderPanel();
-  },err=>{ $('#gpsBadge').textContent= err.code===1?'GPS 許可なし':'GPS 取得できず'; },{enableHighAccuracy:true,maximumAge:3000,timeout:20000});
+  watchId=navigator.geolocation.watchPosition(onPos,onPosErr,{enableHighAccuracy:true,maximumAge:5000,timeout:30000});
 }
+function restartGps(){ stopGps(); startGps(); }
 function stopGps(){ if(watchId!=null){ navigator.geolocation.clearWatch(watchId); watchId=null; } }
 
+$('#gpsBadge').addEventListener('click',()=>{
+  if(gpsErr===1){ toast('下のパネルの説明を見てください'); }
+  getPosOnce().then(()=>{ toast('GPSを取得しました'); restartGps(); }).catch(e=>{ if(cur&&!pend){ renderPanel(); } toast(gpsErrorText(e.code).slice(0,40)+'…'); });
+});
 /* ---------- 場所検索（国土地理院の住所検索／緯度経度の貼り付け） ---------- */
 const helpHtml='<div class="searchhelp">住所で探すか、Googleマップで長押しして出る「35.12345, 139.12345」のような数字を貼り付けてください。</div>';
 $('#searchOpen').addEventListener('click',()=>{ $('#searchBar').hidden=false; $('#searchOpen').hidden=true; $('#searchRes').innerHTML=helpHtml; $('#searchQ').focus(); });
@@ -784,7 +831,8 @@ function renderPanel(){
     const amb=(r.ref&&r.ref.holes||[]).length>0;
     P.innerHTML=`<div class="status"><b>${cur.n}番ホール Par${h.par}</b></div>
       <div>${amb?'マップ上の<b>ホール番号の丸</b>をタップすると、ティーとグリーンが自動で入ります。または':''}<b>ティー付近をタップ</b>してください（おおまかでOK）。</div>
-      <div class="row">${myPos?`<button class="btn small" data-act="gps">📍 現在地をティーに</button>`:''}
+      ${gpsHelp()}
+      <div class="row"><button class="btn small" data-act="gps">📍 現在地をティーに</button>
         <button class="btn small" data-act="green">⛳ グリーン位置を指定</button></div>`;
     return;
   }
@@ -803,10 +851,11 @@ function renderPanel(){
   const n=h.shots.length+1, rem=h.green?yd(o,h.green):null;
   P.innerHTML=`<div class="status"><b>第${n}打</b><span class="sub">${lieName(defaultStartLie(h))}から</span>
       <span class="grow"></span>${rem!=null?`<span class="sub">グリーンまで</span><span class="big">${fy(rem)}</span>`:''}</div>
-    <div class="sub">ボールが止まった所をマップでタップ${myPos?'（ボールの所にいるなら「現在地」）':''}</div>
+    <div class="sub">ボールが止まった所をマップでタップ（ボールの所にいるなら「📍 現在地」）</div>
+    ${gpsHelp()}
     ${lastShotBox(h)}
     <div class="row">
-      ${myPos?`<button class="btn small" data-act="gps">📍 現在地</button>`:''}
+      <button class="btn small" data-act="gps">📍 現在地</button>
       ${h.shots.length?`<button class="btn small" data-act="undo">↶ 取り消し</button>`:''}
       <button class="btn small" data-act="more">${showMore?'閉じる':'その他'}</button>
     </div>
@@ -816,6 +865,7 @@ function renderPanel(){
       <button class="btn small" data-act="origin">次に打つ位置を変更（OB・池など）</button></div>`:''}`;
 }
 
+function gpsHelp(){ return gpsErr===1 ? `<div class="courseinfo warn">${esc(gpsErrorText(1))}</div>` : ''; }
 function commitPending(){
   const h=curHole();
   const pen=(LIES.find(l=>l.k===pend.lie)||{}).pen||0;
@@ -845,7 +895,10 @@ $('#panel').addEventListener('click',e=>{
   }
   const b=e.target.closest('[data-act]'); if(!b) return;
   const act=b.dataset.act;
-  if(act==='gps'){ if(myPos) placePoint(myPos.slice()); }
+  if(act==='gps'){
+    b.disabled=true; b.textContent='📍 取得中…';
+    getPosOnce().then(p=>{ restartGps(); placePoint(p.slice()); }).catch(e=>{ renderPanel(); toast(gpsErrorText(e.code).slice(0,46)+'…'); });
+  }
   else if(act==='green'||act==='origin'||act==='tee'){ mode= mode===act?'shot':act; showMore=false; drawHole(); renderPanel(); }
   else if(act==='more'){ showMore=!showMore; renderPanel(); }
   else if(act==='cancel'){ pend=null; renderHole(false); }
