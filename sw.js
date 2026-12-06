@@ -1,5 +1,5 @@
 // アプリ本体はキャッシュ優先、航空写真タイルは見たものを保存（電波が弱いコースでも再表示できるように）
-const APP = 'shotlog-app-v1', TILES = 'shotlog-tiles-v1', MAX_TILES = 3000;
+const APP = 'shotlog-app-v2', TILES = 'shotlog-tiles-v1', MAX_TILES = 3000;
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon.svg', 'icon-192.png',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
