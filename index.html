@@ -96,6 +96,8 @@ h2{font-size:16px;margin:0 0 10px}
 .chip.lie-GR.on{background:var(--good);border-color:var(--good);color:#fff}
 .chip.lie-OB.on,.chip.lie-WH.on{background:var(--bad);border-color:var(--bad);color:#fff}
 .clubs .chip{min-width:48px;font-variant-numeric:tabular-nums}
+.chip.good{border-color:var(--good);color:var(--good)}
+.chip.good.on{background:var(--good);color:#fff}
 .chips.small .chip{min-height:34px;padding:5px 8px;font-size:13px;min-width:0}
 .stepn{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:var(--line);color:var(--fg);font-size:11px;font-weight:700;margin-right:6px}
 .stepn.ok{background:var(--good);color:#fff}
@@ -249,12 +251,15 @@ th:first-child,td:first-child{text-align:left}
 const DEFAULT_CLUBS = ['1W','3W','5W','4U','5I','6I','7I','8I','9I','PW','AW','SW','PT'];
 const LIES = [
   {k:'FW',n:'フェアウェイ'},{k:'RF',n:'ラフ'},{k:'BK',n:'バンカー'},{k:'TR',n:'林'},
-  {k:'OB',n:'OB',pen:1},{k:'WH',n:'池',pen:1},{k:'GR',n:'グリーン'},{k:'IN',n:'カップイン'}
+  {k:'OB',n:'OB',pen:1},{k:'WH',n:'池',pen:1},{k:'GR',n:'グリーン'}
 ];
 const LIE_NAMES = {TEE:'ティー',FW:'フェアウェイ',RF:'ラフ',FR:'カラー',BK:'バンカー',TR:'林',OB:'OB',WH:'池',GR:'グリーン',IN:'カップイン'};
 const START_LIES = ['TEE','FW','RF','FR','BK','TR'];
 const DIR_N = {L:'左',C:'まっすぐ',R:'右'}, LEN_N = {S:'ショート',J:'ジャスト',O:'オーバー'};
+const GOOD_OPTS = ['グレート','グッド'];
 const MISS_OPTS = ['ダフリ','トップ','スライス','フック','引っかけ','プッシュ','シャンク','テンプラ'];
+const SHOT_OPTS = [...GOOD_OPTS, ...MISS_OPTS];
+const isMissTag = m => !!m && m!=='ナイス' && !GOOD_OPTS.includes(m);
 const TROUBLE = ['OB','WH','TR','BK'];
 // 平均飛距離のデータが少ないうちの番手の目安（ヤード）
 const CARRY = {'1W':220,'3W':200,'5W':185,'7W':175,'3U':185,'4U':175,'5U':165,'4I':175,'5I':165,'6I':155,'7I':145,'8I':135,'9I':125,'PW':110,'AW':95,'GW':95,'50':95,'52':90,'56':75,'58':65,'SW':75,'LW':60,'PT':8};
@@ -371,7 +376,7 @@ function defaultStartLie(h){
   if(l.lie==='WH') return 'RF';
   return l.lie;
 }
-function isMiss(s){ return (s.miss && s.miss!=='ナイス') || TROUBLE.includes(s.lie); }
+function isMiss(s){ return isMissTag(s.miss) || TROUBLE.includes(s.lie); }
 
 // 左右・ショート/オーバーを位置から自動計算
 function lateralToLine(line, p){ // ＋なら右、−なら左（ヤード）
@@ -529,7 +534,7 @@ $('#expCsv').addEventListener('click',()=>{
   const rows=[head];
   S.rounds.forEach(r=>Object.entries(r.holes).forEach(([n,h])=>h.shots.forEach((s,i)=>rows.push([
     r.date,r.course,n,h.par,h.putts??'',holeScore(h)??'',i+1,lieName(s.startLie),s.club,Math.round(yd(s.from,s.to)||0),h.green?Math.round(yd(s.from,h.green)):'',
-    lieName(s.lie),DIR_N[s.dir]||'',LEN_N[s.len]||'',s.miss&&s.miss!=='ナイス'?s.miss:'',s.pen||0,
+    lieName(s.lie),DIR_N[s.dir]||'',LEN_N[s.len]||'',s.miss||'',s.pen||0,
     s.from[0].toFixed(6),s.from[1].toFixed(6),s.to[0].toFixed(6),s.to[1].toFixed(6),s.dz??'']))));
   const csv='﻿'+rows.map(r=>r.map(v=>{v=String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}).join(',')).join('\r\n');
   download(`shotlog-${new Date().toISOString().slice(0,10)}.csv`, csv, 'text/csv');
@@ -565,7 +570,7 @@ function makeSample(name, date, base){
       else if(rem<70) club=rem<30?'PT':'SW';
       else { club='PW'; let bd=1e9; for(const c of ['3W','5W','4U','5I','6I','7I','8I','9I','PW','AW']){ if(startLie!=='FW'&&c==='3W') continue; const df=Math.abs(CARRY[c]-rem); if(df<bd){bd=df;club=c;} } }
       const carry=club==='PT'?rem:(CARRY[club]||rem);
-      let miss=null, lat=gauss()*(rem<200?18:12), along=Math.min(carry,rem+5)*(1+gauss()*.06);
+      let miss=Math.random()<.3?'グッド':Math.random()<.08?'グレート':null, lat=gauss()*(rem<200?18:12), along=Math.min(carry,rem+5)*(1+gauss()*.06);
       const m=Math.random();
       if(club==='1W'&&m<.30){ miss='スライス'; lat=rnd(22,45); }
       else if(['4U','5I','5W'].includes(club)&&m<.40){ miss='ダフリ'; along*=rnd(.55,.8); }
@@ -847,7 +852,7 @@ function suggestFor(h){
 function chips(field, items, val, extra=''){
   return `<div class="chips ${extra}">`+items.map(it=>{
     const k=typeof it==='string'?it:it.k, n=typeof it==='string'?it:it.n, sg=typeof it==='object'&&it.sg;
-    return `<button class="chip ${field==='lie'?'lie-'+k:''} ${val===k?'on':''} ${sg?'suggest':''}" data-f="${field}" data-v="${esc(k)}">${esc(n)}</button>`;
+    return `<button class="chip ${field==='lie'?'lie-'+k:''} ${field==='miss'&&GOOD_OPTS.includes(k)?'good':''} ${val===k?'on':''} ${sg?'suggest':''}" data-f="${field}" data-v="${esc(k)}">${esc(n)}</button>`;
   }).join('')+'</div>';
 }
 function dzText(dz){ if(dz==null) return ''; const m=Math.round(dz); return m>=1?`打ち上げ ${m}m`: m<=-1?`打ち下ろし ${-m}m`:'高低差なし'; }
@@ -869,7 +874,7 @@ function renderPanel(){
     P.innerHTML=`
       <div class="status"><b>第${pend.idx+1}打を修正</b><span class="big">${fy(dist)}</span><span class="sub">（印をドラッグで位置も修正できます）</span></div>
       <div><div class="lbl">番手</div>${chips('club',S.clubs,pend.club,'clubs')}</div>
-      <div><div class="lbl">ミス（任意）</div>${chips('miss',MISS_OPTS,pend.miss,'small')}</div>
+      <div><div class="lbl">ショットの評価（任意）</div>${chips('miss',SHOT_OPTS,pend.miss,'small')}</div>
       <div><div class="lbl">結果</div>${chips('lie',LIES,pend.lie)}</div>
       <div class="row">
         <button class="btn danger small" data-act="delshot">この打を削除</button>
@@ -893,7 +898,7 @@ function renderPanel(){
     const sc=holeScore(h);
     P.innerHTML=`<div class="status"><b>${last.lie==='IN'?'カップイン！':'グリーンオン '+st+'打'}</b><span class="sub">${label}</span>
         <span class="grow"></span>${sc!=null?`<span class="sub">スコア</span><span class="big">${sc}</span><span class="sub">${scoreLabel(sc,h.par)}</span>`:''}</div>
-      ${last.lie==='IN'?'':`<div><div class="lbl">パット数</div>${chips('putt',['1','2','3','4','5'],h.putts!=null?String(h.putts):null)}</div>`}
+      ${last.lie==='IN'?'':`<div><div class="lbl">パット数（入れたらこのホールは完了）</div>${chips('putt',[{k:'0',n:'0（チップイン）'},'1','2','3','4','5'],h.putts!=null?String(h.putts):null)}</div>`}
       <div class="shotlist">${h.shots.map((s,i)=>`<div><span>${i+1}打</span><span>${shotText(h,s)}</span></div>`).join('')}</div>
       <div class="row">
         <button class="btn small" data-act="undo">↶ 取り消し</button>
@@ -910,7 +915,7 @@ function renderPanel(){
       <span class="grow"></span>${rem!=null?`<span class="sub">グリーンまで</span><span class="big">${fy(rem)}</span><span class="sub" id="elevG"></span>`:''}</div>
     ${gpsHelp()}
     <div><div class="lbl">${step(1,!!dr.club,'番手')}${sg?'（黄色の枠は残り距離からの候補）':''}</div>${chips('club',S.clubs.map(c=>({k:c,n:c,sg:c===sg})),dr.club,'clubs')}</div>
-    <div><div class="lbl">${step(2,!!dr.miss,'ミス（任意）')}</div>${chips('miss',MISS_OPTS,dr.miss,'small')}</div>
+    <div><div class="lbl">${step(2,!!dr.miss,'ショットの評価（任意）')}</div>${chips('miss',SHOT_OPTS,dr.miss,'small')}</div>
     <div><div class="lbl">${step(3,!!dr.to,'止まった場所')}</div>
       <div class="row">${dr.to?`<span><b>${fy(dist)}</b>${after!=null?`<span class="sub"> → 残り ${fy(after)}</span>`:''} <span class="sub" id="elevS"></span></span>`:`<span class="sub">マップをタップ、またはボールの所で →</span>`}
         <button class="btn small" data-act="gps">📍 現在地${dr.to?'で置き直す':''}</button></div></div>
@@ -940,7 +945,7 @@ function commitDraft(h){
   delete h.nextFrom; delete h.draft;
   if((d.lie==='GR'||d.lie==='IN')&&!h.green) h.green=d.to;
   recalc(h); fillDz(h); save(); renderHole(false);
-  toast(d.lie==='IN'?'カップイン！':d.lie==='GR'?'グリーンオン！パット数を入れてください':`第${h.shots.length}打を記録しました`);
+  toast(d.lie==='GR'?'グリーンオン！あとはパット数だけ':`第${h.shots.length}打を記録しました`);
 }
 function saveEdit(h){
   const s=h.shots[pend.idx];
@@ -994,7 +999,7 @@ function collect(rounds){
 function pct(a,b){ return b? Math.round(a/b*100):0; }
 function rateCls(p){ return p>=50?'hi':p>=30?'mid':'lo'; }
 function topCount(arr){ const m={}; arr.forEach(x=>{ if(x) m[x]=(m[x]||0)+1; }); return Object.entries(m).sort((a,b)=>b[1]-a[1]); }
-const missLabel = s => s.miss&&s.miss!=='ナイス' ? s.miss : TROUBLE.includes(s.lie) ? lieName(s.lie) : null;
+const missLabel = s => isMissTag(s.miss) ? s.miss : TROUBLE.includes(s.lie) ? lieName(s.lie) : null;
 
 function renderStats(){
   const el=$('#tabStats');
@@ -1047,11 +1052,11 @@ function renderStats(){
     const L_=ss.filter(s=>s.dir==='L').length, C_=ss.filter(s=>s.dir==='C').length, R_=ss.filter(s=>s.dir==='R').length;
     const tm=topCount(ss.map(missLabel))[0];
     return `<tr><td><b>${esc(c)}</b></td><td style="text-align:left"><span class="bar" style="width:${Math.max(4,ss.length/maxN*70)}px"></span>${ss.length}</td>
-      <td>${avg==null?'-':Math.round(avg)+'y'}</td><td><span class="rate ${rateCls(mr)}">${mr}%</span></td>
+      <td>${avg==null?'-':Math.round(avg)+'y'}</td><td>${pct(ss.filter(s=>GOOD_OPTS.includes(s.miss)).length,ss.length)}%</td><td><span class="rate ${rateCls(mr)}">${mr}%</span></td>
       <td>${L_}/${C_}/${R_}</td><td style="text-align:left">${tm?esc(tm[0])+' ×'+tm[1]:'-'}</td></tr>`;
   }).join('');
-  html+=`<div class="card"><h2>クラブ別</h2><div class="sub" style="margin-bottom:6px">ミス率＝ミスを付けた打、またはOB・池・林・バンカーに入った割合。平均飛距離はOBを除く。左/中/右は位置から自動計算。</div>
-    <div class="tbl"><table><tr><th>番手</th><th style="text-align:left">使用回数</th><th>平均飛距離</th><th>ミス率</th><th>左/中/右</th><th style="text-align:left">多いミス</th></tr>${crow}</table></div></div>`;
+  html+=`<div class="card"><h2>クラブ別</h2><div class="sub" style="margin-bottom:6px">グッド以上＝「グレート」「グッド」を付けた割合。ミス率＝ミスを付けた打、またはOB・池・林・バンカーに入った割合。平均飛距離はOBを除く。左/中/右は位置から自動計算。</div>
+    <div class="tbl"><table><tr><th>番手</th><th style="text-align:left">使用回数</th><th>平均飛距離</th><th>グッド以上</th><th>ミス率</th><th>左/中/右</th><th style="text-align:left">多いミス</th></tr>${crow}</table></div></div>`;
 
   const groups={};
   shots.forEach(s=>{ const k=s.startLie+'|'+s.club; (groups[k]||=[]).push(s); });
@@ -1073,7 +1078,7 @@ function renderStats(){
         <td>${ss.filter(s=>s.len==='S').length}/${ss.filter(s=>s.len==='O').length}</td><td>${ss.filter(s=>s.dir==='L').length}/${ss.filter(s=>s.dir==='R').length}</td>
         <td style="text-align:left">${topCount(ss.map(s=>s.club)).slice(0,2).map(([k,v])=>esc(k)+'×'+v).join(' ')}</td></tr>`; }).join('')}</table></div></div>`;
 
-  const mt=topCount(shots.map(s=>s.miss&&s.miss!=='ナイス'?s.miss:null));
+  const mt=topCount(shots.map(s=>isMissTag(s.miss)?s.miss:null));
   html+=`<div class="card"><h2>ミスの種類</h2>${mt.length?`<div class="tbl"><table><tr><th>ミス</th><th>回数</th><th style="text-align:left">多い番手</th></tr>
     ${mt.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v}</td><td style="text-align:left">${topCount(shots.filter(s=>s.miss===k).map(s=>s.club)).slice(0,3).map(([c,n])=>esc(c)+'×'+n).join(' ')}</td></tr>`).join('')}</table></div>`:'<div class="empty">ミスの種類はまだ記録されていません。</div>'}</div>`;
 
