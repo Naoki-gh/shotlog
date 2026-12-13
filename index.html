@@ -97,6 +97,8 @@ h2{font-size:16px;margin:0 0 10px}
 .chip.lie-OB.on,.chip.lie-WH.on{background:var(--bad);border-color:var(--bad);color:#fff}
 .clubs .chip{min-width:48px;font-variant-numeric:tabular-nums}
 .chips.small .chip{min-height:34px;padding:5px 8px;font-size:13px;min-width:0}
+.stepn{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:var(--line);color:var(--fg);font-size:11px;font-weight:700;margin-right:6px}
+.stepn.ok{background:var(--good);color:#fff}
 .lastshot{background:var(--chip);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
 .shotlist{display:flex;flex-direction:column;gap:3px;font-size:14px}
 .shotlist div{display:flex;gap:8px;font-variant-numeric:tabular-nums}
@@ -126,6 +128,13 @@ h2{font-size:16px;margin:0 0 10px}
 .leaflet-tooltip.dist:before{display:none}
 
 /* 分析 */
+.dists{display:flex;flex-direction:column;gap:8px}
+.drow{display:grid;grid-template-columns:3em 1fr auto;gap:8px;align-items:center;font-variant-numeric:tabular-nums}
+.dtrack{position:relative;height:14px;background:var(--chip);border-radius:7px;overflow:hidden}
+.drange{position:absolute;top:0;bottom:0;background:var(--accent);opacity:.22;border-radius:7px}
+.dbar{position:absolute;left:0;top:4px;height:6px;background:var(--accent);border-radius:3px}
+.dval{font-weight:700;min-width:7.5em;text-align:right}
+.dval small{display:block;font-weight:400;color:var(--muted);font-size:11px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
 .tile{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px}
 .tile .v{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}
@@ -240,9 +249,9 @@ th:first-child,td:first-child{text-align:left}
 const DEFAULT_CLUBS = ['1W','3W','5W','4U','5I','6I','7I','8I','9I','PW','AW','SW','PT'];
 const LIES = [
   {k:'FW',n:'フェアウェイ'},{k:'RF',n:'ラフ'},{k:'BK',n:'バンカー'},{k:'TR',n:'林'},
-  {k:'OB',n:'OB',pen:1},{k:'WH',n:'池',pen:1},{k:'GR',n:'グリーン'}
+  {k:'OB',n:'OB',pen:1},{k:'WH',n:'池',pen:1},{k:'GR',n:'グリーン'},{k:'IN',n:'カップイン'}
 ];
-const LIE_NAMES = {TEE:'ティー',FW:'フェアウェイ',RF:'ラフ',FR:'カラー',BK:'バンカー',TR:'林',OB:'OB',WH:'池',GR:'グリーン'};
+const LIE_NAMES = {TEE:'ティー',FW:'フェアウェイ',RF:'ラフ',FR:'カラー',BK:'バンカー',TR:'林',OB:'OB',WH:'池',GR:'グリーン',IN:'カップイン'};
 const START_LIES = ['TEE','FW','RF','FR','BK','TR'];
 const DIR_N = {L:'左',C:'まっすぐ',R:'右'}, LEN_N = {S:'ショート',J:'ジャスト',O:'オーバー'};
 const MISS_OPTS = ['ダフリ','トップ','スライス','フック','引っかけ','プッシュ','シャンク','テンプラ'];
@@ -349,7 +358,7 @@ function newRound(course, date, pars, ref){
   return {id:uid(), course, date, n:pars.length, holes, ref:ref||null};
 }
 const strokes = h => h.shots.length + h.shots.reduce((a,s)=>a+(s.pen||0),0);
-const isDone = h => h.shots.length>0 && h.shots[h.shots.length-1].lie==='GR';
+const isDone = h => h.shots.length>0 && ['GR','IN'].includes(h.shots[h.shots.length-1].lie);
 function nextOrigin(h){
   if(h.nextFrom) return h.nextFrom;
   const s=h.shots; if(!s.length) return h.tee;
@@ -388,7 +397,7 @@ function calcDirLen(h, s){
   const along=(t[0]*ux+t[1]*uy)*Y, lat=(t[0]*uy-t[1]*ux)*Y;
   const tol=Math.max(6,rem*0.06);
   s.dir=Math.abs(lat)<tol?'C':lat>0?'R':'L';
-  s.len= s.lie==='GR' ? 'J' : along<rem-tol?'S':along>rem+tol?'O':'J';
+  s.len= (s.lie==='GR'||s.lie==='IN') ? 'J' : along<rem-tol?'S':along>rem+tol?'O':'J';
 }
 function recalc(h){ h.shots.forEach(s=>calcDirLen(h,s)); }
 
@@ -490,8 +499,10 @@ function renderRoundList(){
   el.innerHTML = S.rounds.map(r=>{
     const hs=Object.values(r.holes); const done=hs.filter(isDone);
     const on=done.filter(h=>strokes(h)<=h.par-2).length;
+    const sc=hs.filter(h=>holeScore(h)!=null); const tot=sc.reduce((a,h)=>a+holeScore(h),0), par=sc.reduce((a,h)=>a+h.par,0);
+    const scoreTxt= sc.length? `　スコア ${tot}（${tot-par>=0?'+':''}${tot-par}／${sc.length}H）`:'';
     return `<div class="row" style="flex-wrap:nowrap">
-      <button class="ritem" data-open="${r.id}"><div class="grow"><b>${esc(r.course)}</b><span class="prog">${esc(r.date)}　${done.length}/${r.n}ホール記録　パーオン ${on}</span></div><span aria-hidden="true">›</span></button>
+      <button class="ritem" data-open="${r.id}"><div class="grow"><b>${esc(r.course)}</b><span class="prog">${esc(r.date)}　${done.length}/${r.n}ホール記録　パーオン ${on}${scoreTxt}</span></div><span aria-hidden="true">›</span></button>
       <button class="btn danger" data-del="${r.id}">削除</button></div>`;
   }).join('');
 }
@@ -514,12 +525,12 @@ $('#clubsSave').addEventListener('click',()=>{ const c=$('#clubsInput').value.sp
 $('#clubsReset').addEventListener('click',()=>{ S.clubs=DEFAULT_CLUBS.slice(); save(); $('#clubsInput').value=S.clubs.join(', '); toast('初期値に戻しました'); });
 $('#expJson').addEventListener('click',()=>download(`shotlog-backup-${new Date().toISOString().slice(0,10)}.json`, JSON.stringify(S,null,1), 'application/json'));
 $('#expCsv').addEventListener('click',()=>{
-  const head=['日付','コース','ホール','パー','打順','打った場所','番手','飛距離yd','打つ前の残りyd','結果','方向','距離感','ミス','ペナルティ','始点緯度','始点経度','落下緯度','落下経度'];
+  const head=['日付','コース','ホール','パー','ホールのパット数','ホールのスコア','打順','打った場所','番手','飛距離yd','打つ前の残りyd','結果','方向','距離感','ミス','ペナルティ','始点緯度','始点経度','落下緯度','落下経度','高低差m'];
   const rows=[head];
   S.rounds.forEach(r=>Object.entries(r.holes).forEach(([n,h])=>h.shots.forEach((s,i)=>rows.push([
-    r.date,r.course,n,h.par,i+1,lieName(s.startLie),s.club,Math.round(yd(s.from,s.to)||0),h.green?Math.round(yd(s.from,h.green)):'',
+    r.date,r.course,n,h.par,h.putts??'',holeScore(h)??'',i+1,lieName(s.startLie),s.club,Math.round(yd(s.from,s.to)||0),h.green?Math.round(yd(s.from,h.green)):'',
     lieName(s.lie),DIR_N[s.dir]||'',LEN_N[s.len]||'',s.miss&&s.miss!=='ナイス'?s.miss:'',s.pen||0,
-    s.from[0].toFixed(6),s.from[1].toFixed(6),s.to[0].toFixed(6),s.to[1].toFixed(6)]))));
+    s.from[0].toFixed(6),s.from[1].toFixed(6),s.to[0].toFixed(6),s.to[1].toFixed(6),s.dz??'']))));
   const csv='﻿'+rows.map(r=>r.map(v=>{v=String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;}).join(',')).join('\r\n');
   download(`shotlog-${new Date().toISOString().slice(0,10)}.csv`, csv, 'text/csv');
 });
@@ -576,7 +587,7 @@ function makeSample(name, date, base){
       if(lie==='GR') break;
       if(lie!=='OB'){ from=to; startLie=lie; }
     }
-    recalc(h);
+    recalc(h); h.putts=[1,2,2,2,2,3][Math.floor(Math.random()*6)];
     p=unproj([rnd(-30,30),rnd(-30,30)], h.green);
   });
   return r;
@@ -671,6 +682,36 @@ $('#searchBar').addEventListener('submit',async e=>{
   }catch(err){ R.innerHTML='<div class="searchhelp">検索できませんでした。電波を確認するか、緯度,経度を貼り付けてください。</div>'; }
 });
 
+/* ---------- 標高（国土地理院 標高タイル：5mメッシュ→10mメッシュ） ---------- */
+const demTiles=new Map(), elevCache=new Map();
+function tileXY(lat,lng,z){ const n=2**z, r=lat*Math.PI/180; return [(lng+180)/360*n, (1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*n]; }
+function demTile(kind,z,tx,ty){
+  const key=`${kind}/${z}/${tx}/${ty}`;
+  if(!demTiles.has(key)) demTiles.set(key,(async()=>{
+    const res=await fetch(`https://cyberjapandata.gsi.go.jp/xyz/${key}.png`); if(!res.ok) return null;
+    const bmp=await createImageBitmap(await res.blob());
+    const cv=document.createElement('canvas'); cv.width=cv.height=256; const g=cv.getContext('2d',{willReadFrequently:true});
+    g.drawImage(bmp,0,0); return g.getImageData(0,0,256,256).data;
+  })().catch(()=>null));
+  return demTiles.get(key);
+}
+const ekey = p => p[0].toFixed(5)+','+p[1].toFixed(5);
+async function elevAt(p){
+  const k=ekey(p); if(elevCache.has(k)) return elevCache.get(k);
+  let h=null;
+  for(const [kind,z] of [['dem5a_png',15],['dem5b_png',15],['dem10b_png',14]]){
+    const [x,y]=tileXY(p[0],p[1],z), tx=Math.floor(x), ty=Math.floor(y);
+    const d=await demTile(kind,z,tx,ty); if(!d) continue;
+    const i=(Math.min(255,Math.floor((y-ty)*256))*256+Math.min(255,Math.floor((x-tx)*256)))*4;
+    if(d[i+3]===0) continue;
+    const v=d[i]*65536+d[i+1]*256+d[i+2]; if(v===8388608) continue;
+    h=(v<8388608?v:v-16777216)*0.01; break;
+  }
+  elevCache.set(k,h); return h;
+}
+async function elevDiff(a,b){ if(!a||!b) return null; const [x,y]=await Promise.all([elevAt(a),elevAt(b)]); return x==null||y==null?null:y-x; }
+function cachedDiff(a,b){ const x=elevCache.get(ekey(a)), y=elevCache.get(ekey(b)); return x==null||y==null?null:y-x; }
+
 /* ---------- ラウンド入力 ---------- */
 let cur=null;      // {id, n}
 let mode='shot';   // 'shot' | 'green' | 'origin' | 'tee'
@@ -708,7 +749,7 @@ function renderHole(fit){
   const r=curRound(), h=curHole();
   $('#hNum').textContent=cur.n+'H'; $('#hPar').textContent='Par'+h.par;
   $('#hPrev').disabled=cur.n<=1; $('#hNext').disabled=cur.n>=r.n;
-  drawHole();
+  fillDz(h); drawHole();
   if(fit){
     const pts=[...(h.line||[]),h.tee,h.green,...h.shots.map(s=>s.to)].filter(Boolean);
     if(pts.length>1) map.fitBounds(pts,{padding:[40,40],maxZoom:18});
@@ -736,7 +777,7 @@ function drawHole(){
   if(h.green) L.marker(h.green,{icon:flagIcon,draggable:true}).on('dragend',e=>{ h.green=ll(e.target); recalc(h); save(); renderHole(false); }).addTo(layer);
   h.shots.forEach((s,i)=>{
     const bad=TROUBLE.includes(s.lie);
-    const color= s.lie==='GR'?'#5fd38a': bad?'#ff6b55': s.lie==='RF'?'#f2c14e':'#ffffff';
+    const color= (s.lie==='GR'||s.lie==='IN')?'#5fd38a': bad?'#ff6b55': s.lie==='RF'?'#f2c14e':'#ffffff';
     L.polyline([s.from,s.to],{color,weight:3,opacity:.95,dashArray:s.lie==='OB'?'6 6':null,interactive:false}).addTo(layer)
       .bindTooltip(`${esc(s.club)} ${fy(yd(s.from,s.to))}`,{permanent:true,direction:'center',className:'dist'});
     L.marker(s.to,{icon:icon(bad?'shot bad':'shot',i+1),draggable:true})
@@ -749,13 +790,14 @@ function drawHole(){
   const o=nextOrigin(h);
   if(o && !isDone(h)){
     L.marker(o,{icon:icon('org','',22),interactive:false}).addTo(layer);
-    if(h.green && !pend) L.polyline([o,h.green],{color:'#e8b52a',weight:1.5,dashArray:'4 6',opacity:.8,interactive:false}).addTo(layer);
+    if(h.green && !pend && !(h.draft&&h.draft.to)) L.polyline([o,h.green],{color:'#e8b52a',weight:1.5,dashArray:'4 6',opacity:.8,interactive:false}).addTo(layer);
   }
-  if(pend){
-    const from = pend.idx!=null ? h.shots[pend.idx].from : o;
-    if(from) L.polyline([from,pend.to],{color:'#e8b52a',weight:3,dashArray:'6 6',interactive:false}).addTo(layer);
-    L.marker(pend.to,{icon:icon('pend','?',28),draggable:true,zIndexOffset:1000})
-      .on('dragend',e=>{ pend.to=ll(e.target); drawHole(); renderPanel(); }).addTo(layer);
+  const F = pend || (h.draft&&h.draft.to&&!isDone(h) ? h.draft : null);
+  if(F){
+    const from = pend ? h.shots[pend.idx].from : o;
+    if(from) L.polyline([from,F.to],{color:'#e8b52a',weight:3,dashArray:'6 6',interactive:false}).addTo(layer);
+    L.marker(F.to,{icon:icon('pend','?',28),draggable:true,zIndexOffset:1000})
+      .on('dragend',e=>{ F.to=ll(e.target); if(!pend) save(); drawHole(); renderPanel(); }).addTo(layer);
   }
   const hint=$('#modeHint');
   hint.hidden = mode==='shot';
@@ -769,25 +811,36 @@ function placePoint(p){
   if(mode==='green'){ h.green=p; mode='shot'; recalc(h); save(); renderHole(false); toast('グリーン位置を設定しました'); return; }
   if(mode==='origin'){ h.nextFrom=p; mode='shot'; save(); renderHole(false); toast('次に打つ位置を変更しました'); return; }
   if(mode==='tee'){ const s0=h.shots[0]; if(s0&&h.tee&&s0.from[0]===h.tee[0]&&s0.from[1]===h.tee[1]) s0.from=p; h.tee=p; h.line=null; mode='shot'; recalc(h); save(); renderHole(false); return; }
-  if(!h.tee){ h.tee=p; save(); renderHole(false); toast('ティーを置きました。次はボールが止まった所をタップ'); return; }
+  if(!h.tee){ h.tee=p; save(); renderHole(false); toast('ティーを置きました'); return; }
   if(pend){ pend.to=p; drawHole(); renderPanel(); return; }
   if(isDone(h)){ toast('このホールはグリーンオン済みです。直すときは番号の印をタップ'); return; }
-  pend={to:p, idx:null, club:null, lie:null};
-  drawHole(); renderPanel();
+  const d=draft(h); d.to=p; save(); afterDraftChange(h);
 }
 function editShot(i){
   const s=curHole().shots[i]; mode='shot';
-  pend={to:s.to, idx:i, club:s.club, lie:s.lie};
+  pend={to:s.to, idx:i, club:s.club, lie:s.lie, miss:s.miss};
   drawHole(); renderPanel();
 }
-// 飛んだ距離に近い番手（自分の平均飛距離 → なければ目安）
-function suggestClub(dist, lie){
-  if(dist==null) return null;
-  if(dist<30 && S.clubs.includes('PT') && lie==='GR') return dist<12?'PT':null;
+const draft = h => h.draft || (h.draft={club:null,miss:null,to:null,lie:null});
+function afterDraftChange(h){
+  const d=draft(h);
+  if(d.club && d.to && d.lie){ commitDraft(h); return; }
+  drawHole(); renderPanel();
+}
+// 残り距離に合う番手（自分の平均飛距離 → なければ目安）。打ち上げ・打ち下ろしも加味
+function clubAverages(){
   const avg={};
-  S.rounds.forEach(r=>Object.values(r.holes).forEach(h=>h.shots.forEach(s=>{ if(s.lie==='OB'||r.sample) return; const d=yd(s.from,s.to); if(d==null) return; (avg[s.club]||=[]).push(d); })));
-  let best=null, bd=1e9;
-  S.clubs.forEach(c=>{ if(c==='PT') return; const a=avg[c]&&avg[c].length>=3 ? avg[c].reduce((x,y)=>x+y,0)/avg[c].length : CARRY[c]; if(a==null) return; const df=Math.abs(a-dist); if(df<bd){bd=df;best=c;} });
+  S.rounds.forEach(r=>{ if(r.sample) return; Object.values(r.holes).forEach(h=>h.shots.forEach(s=>{ if(s.lie==='OB'||isMiss(s)) return; const d=yd(s.from,s.to); if(d==null) return; (avg[s.club]||=[]).push(d); })); });
+  const out={}; for(const c of S.clubs){ out[c]= avg[c]&&avg[c].length>=3 ? avg[c].reduce((x,y)=>x+y,0)/avg[c].length : CARRY[c]; } return out;
+}
+function suggestFor(h){
+  const startLie=defaultStartLie(h);
+  if(startLie==='TEE' && h.par>3) return S.clubs.includes('1W')?'1W':null;
+  const o=nextOrigin(h); if(!h.green||!o) return null;
+  let rem=yd(o,h.green); const dz=cachedDiff(o,h.green); if(dz!=null) rem+=dz*Y;
+  if(rem<15 && S.clubs.includes('PT')) return 'PT';
+  const av=clubAverages(); let best=null, bd=1e9;
+  S.clubs.forEach(c=>{ if(c==='PT'||(c==='1W'&&startLie!=='TEE')) return; const a=av[c]; if(a==null) return; const df=Math.abs(a-rem); if(df<bd){bd=df;best=c;} });
   return best;
 }
 
@@ -797,33 +850,31 @@ function chips(field, items, val, extra=''){
     return `<button class="chip ${field==='lie'?'lie-'+k:''} ${val===k?'on':''} ${sg?'suggest':''}" data-f="${field}" data-v="${esc(k)}">${esc(n)}</button>`;
   }).join('')+'</div>';
 }
+function dzText(dz){ if(dz==null) return ''; const m=Math.round(dz); return m>=1?`打ち上げ ${m}m`: m<=-1?`打ち下ろし ${-m}m`:'高低差なし'; }
 function shotText(h,s){
   const dl=[DIR_N[s.dir],LEN_N[s.len]].filter(Boolean).join('・');
-  return `${esc(s.club)} ${fy(yd(s.from,s.to))} → ${lieName(s.lie)}${s.pen?'（+1罰）':''}${dl?'（'+dl+'）':''}`;
+  const z=s.dz!=null&&Math.abs(s.dz)>=1?` ${s.dz>0?'↑':'↓'}${Math.abs(Math.round(s.dz))}m`:'';
+  return `${esc(s.club)} ${fy(yd(s.from,s.to))}${z} → ${lieName(s.lie)}${s.pen?'（+1罰）':''}${dl?'（'+dl+'）':''}${s.miss?'・'+esc(s.miss):''}`;
 }
-function lastShotBox(h){
-  const i=h.shots.length-1; if(i<0) return '';
-  const s=h.shots[i];
-  return `<div class="lastshot"><div><b>第${i+1}打</b> ${shotText(h,s)}</div>
-    <div class="sub">ミスがあれば（任意）</div>${chips('miss',MISS_OPTS,s.miss,'small')}</div>`;
-}
+const SCORE_N={'-3':'アルバトロス','-2':'イーグル','-1':'バーディ','0':'パー','1':'ボギー','2':'ダブルボギー','3':'トリプルボギー'};
+function holeScore(h){ if(!isDone(h)) return null; const last=h.shots[h.shots.length-1]; if(last.lie==='IN') return strokes(h); return h.putts!=null ? strokes(h)+h.putts : null; }
+function scoreLabel(sc,par){ const d=sc-par; return SCORE_N[String(d)]||('+'+d); }
+function step(n,done,label){ return `<span class="stepn ${done?'ok':''}">${done?'✓':n}</span>${label}`; }
 
 function renderPanel(){
   const P=$('#panel'), r=curRound(), h=curHole();
   const o=nextOrigin(h);
-  if(pend){
-    const from = pend.idx!=null ? h.shots[pend.idx].from : o;
-    const n = pend.idx!=null ? pend.idx+1 : h.shots.length+1;
-    const dist=yd(from,pend.to), after=h.green?yd(pend.to,h.green):null;
-    const sg=suggestClub(dist, pend.lie);
+  if(pend){ // 記録済みの打を修正
+    const from=h.shots[pend.idx].from, dist=yd(from,pend.to);
     P.innerHTML=`
-      <div class="status"><b>第${n}打${pend.idx!=null?'を修正':''}</b><span class="big">${fy(dist)}</span>
-        ${after!=null?`<span class="sub">→ 残り ${fy(after)}</span>`:''}</div>
-      <div><div class="lbl">番手${sg?'（黄色の枠は距離からの候補）':''}</div>${chips('club',S.clubs.map(c=>({k:c,n:c,sg:c===sg})),pend.club,'clubs')}</div>
-      <div><div class="lbl">結果（止まった場所）</div>${chips('lie',LIES,pend.lie)}</div>
+      <div class="status"><b>第${pend.idx+1}打を修正</b><span class="big">${fy(dist)}</span><span class="sub">（印をドラッグで位置も修正できます）</span></div>
+      <div><div class="lbl">番手</div>${chips('club',S.clubs,pend.club,'clubs')}</div>
+      <div><div class="lbl">ミス（任意）</div>${chips('miss',MISS_OPTS,pend.miss,'small')}</div>
+      <div><div class="lbl">結果</div>${chips('lie',LIES,pend.lie)}</div>
       <div class="row">
-        ${pend.idx!=null?`<button class="btn danger small" data-act="delshot">この打を削除</button>`:''}
-        <button class="btn small grow" data-act="cancel">${pend.idx!=null?'閉じる':'キャンセル'}</button>
+        <button class="btn danger small" data-act="delshot">この打を削除</button>
+        <button class="btn small" data-act="cancel">閉じる</button>
+        <button class="btn pri small grow" data-act="saveedit">保存</button>
       </div>`;
     return;
   }
@@ -837,49 +888,67 @@ function renderPanel(){
     return;
   }
   if(isDone(h)){
-    const st=strokes(h), d=st-(h.par-2);
-    const label= d<0?'バーディチャンス！': d===0?'パーオン':d===1?'ボギーオン':`パーオン+${d}`;
-    P.innerHTML=`<div class="status"><b>グリーンオン ${st}打</b><span class="sub">${label}</span></div>
-      ${lastShotBox(h)}
-      ${h.shots.length>1?`<div class="shotlist">`+h.shots.slice(0,-1).map((s,i)=>`<div><span>${i+1}打</span><span>${shotText(h,s)}${s.miss?'・'+esc(s.miss):''}</span></div>`).join('')+`</div>`:''}
+    const st=strokes(h), d=st-(h.par-2), last=h.shots[h.shots.length-1];
+    const label= d<0?'パーオンより早い！': d===0?'パーオン':d===1?'ボギーオン':`パーオン+${d}`;
+    const sc=holeScore(h);
+    P.innerHTML=`<div class="status"><b>${last.lie==='IN'?'カップイン！':'グリーンオン '+st+'打'}</b><span class="sub">${label}</span>
+        <span class="grow"></span>${sc!=null?`<span class="sub">スコア</span><span class="big">${sc}</span><span class="sub">${scoreLabel(sc,h.par)}</span>`:''}</div>
+      ${last.lie==='IN'?'':`<div><div class="lbl">パット数</div>${chips('putt',['1','2','3','4','5'],h.putts!=null?String(h.putts):null)}</div>`}
+      <div class="shotlist">${h.shots.map((s,i)=>`<div><span>${i+1}打</span><span>${shotText(h,s)}</span></div>`).join('')}</div>
       <div class="row">
         <button class="btn small" data-act="undo">↶ 取り消し</button>
         ${cur.n<r.n?`<button class="btn pri grow" data-act="next">次のホールへ ▶</button>`:`<button class="btn pri grow" data-act="finish">ラウンド終了・分析を見る</button>`}
       </div>`;
     return;
   }
-  const n=h.shots.length+1, rem=h.green?yd(o,h.green):null;
+  // 次の打：①番手 ②ミス(任意) ③止まった場所 ④結果 の順。①②はカート移動中に、③④はボールの所で
+  const dr=draft(h), n=h.shots.length+1, rem=h.green?yd(o,h.green):null;
+  const sg=suggestFor(h);
+  const dist=dr.to?yd(o,dr.to):null, after=dr.to&&h.green?yd(dr.to,h.green):null;
+  const last=h.shots[h.shots.length-1];
   P.innerHTML=`<div class="status"><b>第${n}打</b><span class="sub">${lieName(defaultStartLie(h))}から</span>
-      <span class="grow"></span>${rem!=null?`<span class="sub">グリーンまで</span><span class="big">${fy(rem)}</span>`:''}</div>
-    <div class="sub">ボールが止まった所をマップでタップ（ボールの所にいるなら「📍 現在地」）</div>
+      <span class="grow"></span>${rem!=null?`<span class="sub">グリーンまで</span><span class="big">${fy(rem)}</span><span class="sub" id="elevG"></span>`:''}</div>
     ${gpsHelp()}
-    ${lastShotBox(h)}
+    <div><div class="lbl">${step(1,!!dr.club,'番手')}${sg?'（黄色の枠は残り距離からの候補）':''}</div>${chips('club',S.clubs.map(c=>({k:c,n:c,sg:c===sg})),dr.club,'clubs')}</div>
+    <div><div class="lbl">${step(2,!!dr.miss,'ミス（任意）')}</div>${chips('miss',MISS_OPTS,dr.miss,'small')}</div>
+    <div><div class="lbl">${step(3,!!dr.to,'止まった場所')}</div>
+      <div class="row">${dr.to?`<span><b>${fy(dist)}</b>${after!=null?`<span class="sub"> → 残り ${fy(after)}</span>`:''} <span class="sub" id="elevS"></span></span>`:`<span class="sub">マップをタップ、またはボールの所で →</span>`}
+        <button class="btn small" data-act="gps">📍 現在地${dr.to?'で置き直す':''}</button></div></div>
+    <div><div class="lbl">${step(4,!!dr.lie,'結果')}（そろったら自動で保存）</div>${chips('lie',LIES,dr.lie)}</div>
     <div class="row">
-      <button class="btn small" data-act="gps">📍 現在地</button>
-      ${h.shots.length?`<button class="btn small" data-act="undo">↶ 取り消し</button>`:''}
+      ${last?`<span class="sub grow">前の打：${shotText(h,last)}</span>`:'<span class="grow"></span>'}
+      ${(dr.club||dr.miss||dr.to||dr.lie)?`<button class="btn small" data-act="clear">入力をクリア</button>`:''}
+      ${h.shots.length?`<button class="btn small" data-act="undo">↶ 前の打を取り消し</button>`:''}
       <button class="btn small" data-act="more">${showMore?'閉じる':'その他'}</button>
     </div>
     ${showMore?`<div class="row">
       <button class="btn small" data-act="green">⛳ グリーン位置${h.green?'を修正':'を指定'}</button>
       <button class="btn small" data-act="tee">ティー位置を修正</button>
       <button class="btn small" data-act="origin">次に打つ位置を変更（OB・池など）</button></div>`:''}`;
+  if(rem!=null) elevDiff(o,h.green).then(dz=>{ const el=$('#elevG'); if(el&&dz!=null) el.textContent='（'+dzText(dz)+'）'; });
+  if(dr.to) elevDiff(o,dr.to).then(dz=>{ const el=$('#elevS'); if(el&&dz!=null) el.textContent=dzText(dz); });
 }
 
 function gpsHelp(){ return gpsErr===1 ? `<div class="courseinfo warn">${esc(gpsErrorText(1))}</div>` : ''; }
-function commitPending(){
-  const h=curHole();
-  const pen=(LIES.find(l=>l.k===pend.lie)||{}).pen||0;
-  if(pend.idx!=null){
-    Object.assign(h.shots[pend.idx],{club:pend.club,lie:pend.lie,pen,to:pend.to});
-    // 結果をグリーン以外に直したら、後ろの打は残す／グリーンにしたら後ろを消す
-    if(pend.lie==='GR') h.shots.length=pend.idx+1;
-  } else {
-    h.shots.push({from:nextOrigin(h), to:pend.to, club:pend.club, lie:pend.lie, startLie:defaultStartLie(h), miss:null, pen});
-    delete h.nextFrom;
-  }
-  if(pend.lie==='GR'&&!h.green) h.green=pend.to;
-  recalc(h); pend=null; save(); renderHole(false);
-  if(isDone(h)) toast('グリーンオン！');
+function fillDz(h){
+  h.shots.forEach(s=>{ if(s.dz===undefined){ s.dz=null; elevDiff(s.from,s.to).then(v=>{ if(v!=null){ s.dz=+v.toFixed(1); save(); } }); } });
+}
+function commitDraft(h){
+  const d=draft(h);
+  const pen=(LIES.find(l=>l.k===d.lie)||{}).pen||0;
+  h.shots.push({from:nextOrigin(h), to:d.to, club:d.club, lie:d.lie, startLie:defaultStartLie(h), miss:d.miss||null, pen});
+  delete h.nextFrom; delete h.draft;
+  if((d.lie==='GR'||d.lie==='IN')&&!h.green) h.green=d.to;
+  recalc(h); fillDz(h); save(); renderHole(false);
+  toast(d.lie==='IN'?'カップイン！':d.lie==='GR'?'グリーンオン！パット数を入れてください':`第${h.shots.length}打を記録しました`);
+}
+function saveEdit(h){
+  const s=h.shots[pend.idx];
+  const moved = s.to[0]!==pend.to[0]||s.to[1]!==pend.to[1];
+  Object.assign(s,{club:pend.club,lie:pend.lie,miss:pend.miss||null,pen:(LIES.find(l=>l.k===pend.lie)||{}).pen||0,to:pend.to});
+  if(moved){ s.dz=undefined; const nx=h.shots[pend.idx+1]; if(nx){ nx.from=pend.to; nx.dz=undefined; } }
+  if(pend.lie==='GR'||pend.lie==='IN') h.shots.length=pend.idx+1;
+  recalc(h); fillDz(h); pend=null; save(); renderHole(false);
 }
 
 $('#panel').addEventListener('click',e=>{
@@ -887,10 +956,11 @@ $('#panel').addEventListener('click',e=>{
   const c=e.target.closest('[data-f]');
   if(c){
     const f=c.dataset.f, v=c.dataset.v;
-    if(f==='miss'){ const s=h.shots[h.shots.length-1]; s.miss = s.miss===v?null:v; save(); renderPanel(); return; }
-    if(!pend) return;
-    pend[f]=v;
-    if(pend.club && pend.lie) commitPending(); else renderPanel();
+    if(f==='putt'){ h.putts= h.putts===+v?null:+v; save(); renderPanel(); renderRoundList(); return; }
+    if(pend){ pend[f] = (f==='miss' && pend[f]===v) ? null : v; renderPanel(); return; }
+    if(isDone(h)) return;
+    const d=draft(h); d[f] = (d[f]===v && f!=='lie') ? null : v; save();
+    afterDraftChange(h);
     return;
   }
   const b=e.target.closest('[data-act]'); if(!b) return;
@@ -902,8 +972,10 @@ $('#panel').addEventListener('click',e=>{
   else if(act==='green'||act==='origin'||act==='tee'){ mode= mode===act?'shot':act; showMore=false; drawHole(); renderPanel(); }
   else if(act==='more'){ showMore=!showMore; renderPanel(); }
   else if(act==='cancel'){ pend=null; renderHole(false); }
+  else if(act==='clear'){ delete h.draft; save(); renderHole(false); }
+  else if(act==='saveedit'){ saveEdit(h); }
   else if(act==='delshot'){ armed(b,()=>{ h.shots.splice(pend.idx,1); pend=null; recalc(h); save(); renderHole(false); }); }
-  else if(act==='undo'){ armed(b,()=>{ h.shots.pop(); save(); renderHole(false); }); }
+  else if(act==='undo'){ armed(b,()=>{ const s=h.shots.pop(); delete h.putts; if(s) h.draft={club:s.club,miss:s.miss,to:null,lie:null}; save(); renderHole(false); }); }
   else if(act==='next'){ gotoHole(cur.n+1); }
   else if(act==='finish'){ stopGps(); cur=null; showView('vHome'); showTab('stats'); }
 });
@@ -914,7 +986,7 @@ function collect(rounds){
   const shots=[], holes=[];
   rounds.forEach(r=>Object.values(r.holes).forEach(h=>{
     if(!h.shots.length) return;
-    if(isDone(h)) holes.push({par:h.par, st:strokes(h)});
+    if(isDone(h)) holes.push({par:h.par, st:strokes(h), putts:h.shots[h.shots.length-1].lie==='IN'?0:h.putts, score:holeScore(h)});
     h.shots.forEach((s,i)=>shots.push({...s, i, par:h.par, dist:yd(s.from,s.to), rem:h.green?yd(s.from,h.green):null}));
   }));
   return {shots, holes};
@@ -936,6 +1008,7 @@ function renderStats(){
     $('#statSel').value=statFilter; return;
   }
   const parOn=holes.filter(h=>h.st<=h.par-2).length;
+  const ph=holes.filter(h=>h.putts!=null), sh=holes.filter(h=>h.score!=null);
   const avgOver=holes.length? holes.reduce((a,h)=>a+(h.st-(h.par-2)),0)/holes.length:0;
   const pens=shots.reduce((a,s)=>a+(s.pen||0),0);
   const tee=shots.filter(s=>s.startLie==='TEE'&&s.par>3);
@@ -945,11 +1018,24 @@ function renderStats(){
     <div class="tile"><div class="v">${avgOver>=0?'+':''}${avgOver.toFixed(2)}</div><div class="k">オンまでの打数（パーオン基準）</div></div>
     <div class="tile"><div class="v">${pct(fwKeep,tee.length)}%</div><div class="k">FWキープ率（Par4・5のティー）</div></div>
     <div class="tile"><div class="v">${(pens/Math.max(sel.length,1)).toFixed(1)}</div><div class="k">ペナルティ / ラウンド</div></div>
+    <div class="tile"><div class="v">${ph.length?(ph.reduce((a,h)=>a+h.putts,0)/ph.length).toFixed(2):'-'}</div><div class="k">平均パット / ホール（${ph.length}H）</div></div>
+    <div class="tile"><div class="v">${ph.length?pct(ph.filter(h=>h.putts>=3).length,ph.length)+'%':'-'}</div><div class="k">3パット率</div></div>
+    <div class="tile"><div class="v">${sh.length?(sh.reduce((a,h)=>a+h.score-h.par,0)/sh.length>=0?'+':'')+(sh.reduce((a,h)=>a+h.score-h.par,0)/sh.length).toFixed(2):'-'}</div><div class="k">平均スコア（パー比 / ホール）</div></div>
   </div>`;
+  // 番手別の平均飛距離
+  const dist=[...new Set([...S.clubs,...shots.map(s=>s.club)])].filter(c=>c!=='PT').map(c=>{
+    const ss=shots.filter(s=>s.club===c&&s.lie!=='OB'&&s.dist!=null); if(!ss.length) return null;
+    const good=ss.filter(s=>!isMiss(s)); const ds=ss.map(s=>s.dist);
+    return {c, n:ss.length, avg:ds.reduce((a,b)=>a+b,0)/ds.length, good:good.length?good.reduce((a,s)=>a+s.dist,0)/good.length:null, min:Math.min(...ds), max:Math.max(...ds)};
+  }).filter(Boolean);
+  const dmax=Math.max(...dist.map(d=>d.max),1);
+  html+=`<div class="card"><h2>番手別の平均飛距離</h2><div class="sub" style="margin-bottom:8px">濃い棒＝ミスなしの平均、薄い帯＝最短〜最長、数字＝全体の平均（OBは除く）。</div>
+    <div class="dists">${dist.map(d=>`<div class="drow"><b>${esc(d.c)}</b><div class="dtrack"><span class="drange" style="left:${d.min/dmax*100}%;width:${Math.max(1,(d.max-d.min)/dmax*100)}%"></span><span class="dbar" style="width:${(d.good??d.avg)/dmax*100}%"></span></div><span class="dval">${Math.round(d.avg)}y<small>${d.good!=null?' ミスなし'+Math.round(d.good)+'y':''} ・${d.n}回</small></span></div>`).join('')}</div></div>`;
 
   const byPar=[3,4,5].map(p=>{ const hs=holes.filter(h=>h.par===p); return {p, n:hs.length, avg:hs.length?hs.reduce((a,h)=>a+h.st,0)/hs.length:null, on:hs.filter(h=>h.st<=p-2).length}; });
-  html+=`<div class="card"><h2>パー別　グリーンオンまでの平均打数</h2><div class="tbl"><table><tr><th>パー</th><th>ホール</th><th>平均打数</th><th>目標</th><th>パーオン率</th></tr>
-    ${byPar.map(b=>`<tr><td>Par${b.p}</td><td>${b.n}</td><td>${b.avg==null?'-':b.avg.toFixed(2)}</td><td>${b.p-2}</td><td>${b.n?pct(b.on,b.n)+'%':'-'}</td></tr>`).join('')}</table></div></div>`;
+  html+=`<div class="card"><h2>パー別の平均</h2><div class="tbl"><table><tr><th>パー</th><th>ホール</th><th>オンまで</th><th>目標</th><th>パーオン率</th><th>平均スコア</th><th>平均パット</th></tr>
+    ${byPar.map(b=>{ const hs=holes.filter(h=>h.par===b.p), sc=hs.filter(h=>h.score!=null), pt=hs.filter(h=>h.putts!=null);
+      return `<tr><td>Par${b.p}</td><td>${b.n}</td><td>${b.avg==null?'-':b.avg.toFixed(2)}</td><td>${b.p-2}</td><td>${b.n?pct(b.on,b.n)+'%':'-'}</td><td>${sc.length?(sc.reduce((a,h)=>a+h.score,0)/sc.length).toFixed(2):'-'}</td><td>${pt.length?(pt.reduce((a,h)=>a+h.putts,0)/pt.length).toFixed(2):'-'}</td></tr>`; }).join('')}</table></div></div>`;
 
   const order=[...S.clubs, ...new Set(shots.map(s=>s.club).filter(c=>!S.clubs.includes(c)))];
   const maxN=Math.max(...order.map(c=>shots.filter(s=>s.club===c).length));
