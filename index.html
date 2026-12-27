@@ -302,14 +302,31 @@ const Y = 1.09361;
 /* ---------- OpenStreetMap（Overpass API） ---------- */
 async function overpass(q, signal){
   let last;
-  for(const url of OVERPASS){
+  for(const url of OVERPASS.slice(0,1)){
+    const ac=new AbortController(); const timer=setTimeout(()=>ac.abort(),10000);
+    if(signal) signal.addEventListener('abort',()=>ac.abort(),{once:true});
     try{
-      const res=await fetch(url,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'},signal});
+      const res=await fetch(url,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'},signal:ac.signal}).finally(()=>clearTimeout(timer));
       if(!res.ok) throw new Error('HTTP '+res.status);
       return (await res.json()).elements||[];
-    }catch(e){ if(e.name==='AbortError') throw e; last=e; }
+    }catch(e){ if(signal&&signal.aborted) throw e; last=e; }
   }
-  throw last;
+  throw last||new Error('timeout');
+}
+// ホールの線（holes.json：ゴルフ場一覧と一緒に毎月作成）
+let HOLES=null, holesLoading=null;
+function loadHolesMap(){
+  if(HOLES) return Promise.resolve(HOLES);
+  return holesLoading ||= fetch('holes.json',{cache:'no-cache'}).then(r=>r.ok?r.json():{}).catch(()=>({})).then(m=>HOLES=m);
+}
+async function holesForCourse(c){
+  if(c.holes) return c.holes;
+  const m=await loadHolesMap();
+  const hit=m[c.name+'|'+c.center[0]+','+c.center[1]];
+  if(hit) return hit.map(h=>({ref:h.r||'', par:h.p||null, name:'', line:h.l}));
+  if(c.holeCount===0) return [];           // 一覧に「ホールなし」と出ているゴルフ場は問い合わせない
+  if(COURSES && c.holeCount===undefined && COURSES.some(x=>x.name===c.name)) return [];
+  return fetchHoles(c.bounds);            // 一覧にないゴルフ場だけ、10秒まで地図データに問い合わせ
 }
 // ゴルフ場一覧（courses.json：OpenStreetMapから毎月作成）をスマホ内で検索
 let COURSES=null, coursesLoading=null;
@@ -447,7 +464,7 @@ function showSug(items, note){
   el.innerHTML=items.map((c,i)=>`<button type="button" data-i="${i}">${esc(c.name)}<small>${c.recent?'前回使ったゴルフ場':esc(c.area||'')}${c.holeCount?'　⛳ホールデータあり':''}</small></button>`).join('')+(note?`<div class="note">${esc(note)}</div>`:'');
   el._items=items; el.hidden=false;
 }
-$('#nrCourse').addEventListener('focus',()=>{ if(!$('#nrCourse').value.trim()){ const k=knownCourses(); if(k.length) showSug(k); } });
+$('#nrCourse').addEventListener('focus',()=>{ loadCourses().catch(()=>{}); loadHolesMap(); if(!$('#nrCourse').value.trim()){ const k=knownCourses(); if(k.length) showSug(k); } });
 $('#nrCourse').addEventListener('input',async()=>{
   selCourse=null; setInfo(null);
   const q=$('#nrCourse').value.trim();
@@ -476,8 +493,9 @@ $('#nrSug').addEventListener('click',async e=>{
   $('#nrCourse').value=c.name; selCourse={name:c.name,center:c.center,bounds:c.bounds,holes:c.holes||null};
   if(selCourse.holes){ applyCoursePars(); return; }
   setInfo('ホールのデータを確認中…','');
-  try{ selCourse.holes=await fetchHoles(c.bounds); applyCoursePars(); }
-  catch(err){ selCourse.holes=[]; setInfo('ホールのデータを取得できませんでした。ティーとグリーンはマップをタップして入れます。','warn'); }
+  const mine=selCourse;
+  try{ const hs=await holesForCourse(c); if(selCourse!==mine) return; selCourse.holes=hs; applyCoursePars(); }
+  catch(err){ if(selCourse!==mine) return; selCourse.holes=[]; setInfo('ホールのデータは取得できませんでした。このまま「ラウンド開始」できます。地図はゴルフ場の位置で開き、ティーはおおまかにタップすれば大丈夫です。','warn'); }
 });
 function setInfo(msg, cls){ const el=$('#nrInfo'); if(!msg){ el.hidden=true; return; } el.hidden=false; el.className='courseinfo '+(cls||''); el.textContent=msg; }
 function applyCoursePars(){
@@ -490,6 +508,9 @@ function applyCoursePars(){
 }
 $('#nrStart').addEventListener('click',()=>{
   const course=$('#nrCourse').value.trim()||'コース未入力';
+  // 候補から選ばずに名前を入れたときも、一覧に同じ名前があればその位置を使う
+  if(!selCourse && COURSES){ const k=normJa(course); const m=COURSES.find(c=>normJa(c.name)===k); if(m) selCourse={name:m.name,center:m.center,bounds:m.bounds,holeCount:m.holeCount}; }
+  if(selCourse && !selCourse.holes && HOLES){ const hit=HOLES[selCourse.name+'|'+selCourse.center[0]+','+selCourse.center[1]]; if(hit) selCourse.holes=hit.map(h=>({ref:h.r||'',par:h.p||null,name:'',line:h.l})); }
   const ref= selCourse ? {center:selCourse.center,bounds:selCourse.bounds,holes:selCourse.holes||[]} : null;
   const r=newRound(course, $('#nrDate').value, nrPars.slice(), ref);
   S.rounds.unshift(r); save();
@@ -886,7 +907,7 @@ function renderPanel(){
   if(!h.tee){
     const amb=(r.ref&&r.ref.holes||[]).length>0;
     P.innerHTML=`<div class="status"><b>${cur.n}番ホール Par${h.par}</b></div>
-      <div>${amb?'マップ上の<b>ホール番号の丸</b>をタップすると、ティーとグリーンが自動で入ります。または':''}<b>ティー付近をタップ</b>してください（おおまかでOK）。</div>
+      <div>${amb?'マップ上の<b>ホール番号の丸</b>をタップすると、ティーとグリーンが自動で入ります。または':''}<b>ティー付近をタップ</b>してください（おおまかでOK）。${r.ref?'':'地図にゴルフ場が映っていないときは、左上の「🔍 場所」で移動できます。'}</div>
       ${gpsHelp()}
       <div class="row"><button class="btn small" data-act="gps">📍 現在地をティーに</button>
         <button class="btn small" data-act="green">⛳ グリーン位置を指定</button></div>`;

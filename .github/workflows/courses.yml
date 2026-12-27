@@ -16,9 +16,9 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: python tools/build_courses.py
-      - name: courses.json をコミット
+      - name: courses.json と holes.json をコミット
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add courses.json
+          git add courses.json holes.json
           git diff --cached --quiet || (git commit -m "ゴルフ場一覧を更新" && git push)
